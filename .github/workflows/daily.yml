@@ -1,0 +1,108 @@
+name: 全 16 策略盘后每日总扫描
+
+on:
+  schedule:
+    # UTC -> 北京时间 17:23 / 18:17 / 20:41 及次日 08:13 错峰兜底
+    - cron: '23 9 * * 1-5'
+    - cron: '17 10 * * 1-5'
+    - cron: '41 12 * * 1-5'
+    - cron: '13 0 * * 2-6'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '即使当日报告已存在也强制重跑'
+        required: false
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - 'run_master_daily.py'
+      - 'repo_paths.py'
+      - 'requirements.txt'
+      - '.github/workflows/daily.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-master-quant-scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TZ: Asia/Shanghai
+      PYTHONUNBUFFERED: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - run: git pull --ff-only origin main || true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+
+      - name: 恢复 TDX 增量数据缓存
+        id: cache-tdx
+        uses: actions/cache/restore@v4
+        with:
+          path: tdx_data
+          key: tdx-data-${{ github.run_id }}
+          restore-keys: |
+            tdx-data-
+
+      - name: 若无缓存则从 Release 下载基线 TDX 数据包
+        if: steps.cache-tdx.outputs.cache-hit == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f "tdx_data/vipdoc/sh/lday/sh000001.day" ]; then
+            echo "Downloading baseline tdx_baseline.tar.gz from GitHub Release baseline-v1..."
+            gh release download baseline-v1 --pattern "tdx_baseline.tar.gz" --clobber
+            tar -xzf tdx_baseline.tar.gz
+            rm -f tdx_baseline.tar.gz
+          fi
+
+      - name: 运行全 16 策略盘后总扫描
+        id: scan
+        env:
+          TDX_ROOT: ${{ github.workspace }}/tdx_data
+          FORCE_RUN: ${{ inputs.force }}
+        run: |
+          args=()
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$FORCE_RUN" != "true" ]; then
+            args+=(--skip-if-exists)
+          fi
+          python run_master_daily.py "${args[@]}"
+
+      - name: 保存更新后的 TDX 数据到缓存
+        if: always() && hashFiles('tdx_data/vipdoc/sh/lday/sh000001.day') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: tdx_data
+          key: tdx-data-${{ github.run_id }}
+
+      - name: 提交并发布每日总报告
+        if: always() && (steps.scan.outcome == 'success' || steps.scan.outcome == 'failure')
+        run: |
+          git add reports/
+          if git diff --cached --quiet; then
+            echo "No report changes to commit."
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Publish daily 16-strategy master report"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          if [ -f reports/latest_master_report.md ]; then
+            cat reports/latest_master_report.md >> "$GITHUB_STEP_SUMMARY"
+          fi

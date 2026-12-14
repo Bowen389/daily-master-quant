@@ -1,0 +1,5 @@
+numpy>=1.26
+pandas>=2.1
+pyarrow>=15.0
+pytdx>=1.72
+matplotlib>=3.8

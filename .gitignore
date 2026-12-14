@@ -1,0 +1,16 @@
+# TDX binary data & generated caches (restored from Release / Actions Cache)
+tdx_data/
+tdx_baseline.tar.gz
+*.npz
+*.parquet
+__pycache__/
+*.pyc
+.DS_Store
+
+# Daily intermediate LHB & sub-reports (final reports live in reports/)
+mb_alpha_new/lhb_*.json
+retained_core_etf_audit/s15_7_postmarket/lhb_*.json
+rebound_strategy_v2/daily_reports/
+tdx_swing_strategy/meta.json
+tdx_swing_v2/block_meta.json
+tdx_board_relay_research/cache/
